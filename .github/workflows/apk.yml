@@ -1,139 +1,34 @@
 
-name: Zikirsay APK ve AAB
+name: Generate Zikirsay Upload Key
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
-  build:
+  generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-
     steps:
-      - name: Depoyu indir
-        uses: actions/checkout@v5
-
-      - name: Proje klasorunu bul
-        shell: bash
-        run: |
-          find_proj() {
-            while IFS= read -r g; do
-              d=$(dirname "$g")
-
-              if [ -f "$d/gradle/wrapper/gradle-wrapper.jar" ] &&
-                 { [ -f "$d/app/build.gradle" ] || [ -f "$d/app/build.gradle.kts" ]; }; then
-                echo "$d"
-                return 0
-              fi
-            done < <(find "$1" -maxdepth 5 -type f -name gradlew -not -path '*/.git/*')
-          }
-
-          P=$(find_proj .)
-
-          if [ -z "$P" ]; then
-            mkdir -p _src
-
-            for z in ./*.zip; do
-              [ -f "$z" ] && unzip -q -o "$z" -d _src
-            done
-
-            P=$(find_proj _src)
-          fi
-
-          if [ -z "$P" ]; then
-            echo "HATA: Android projesi bulunamadi."
-            ls -la
-            exit 1
-          fi
-
-          echo "Proje klasoru: $P"
-          echo "PROJ=$P" >> "$GITHUB_ENV"
-
-      - name: Java 17 kur
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Android SDK lisanslarini kabul et
-        shell: bash
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
-          fi
-
-          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
-            echo "HATA: sdkmanager bulunamadi."
-            exit 1
-          fi
-
-          set +e
-          yes 2>/dev/null | "$SDKMANAGER" --licenses
-          SDK_STATUS=${PIPESTATUS[1]}
-          set -e
-
-          if [ "$SDK_STATUS" -ne 0 ]; then
-            echo "HATA: SDK lisanslari kabul edilemedi."
-            exit "$SDK_STATUS"
-          fi
-
-          echo "Android SDK lisanslari tamamlandi."
-
-      - name: Gradlew calistirilabilir yap
-        working-directory: ${{ env.PROJ }}
-        run: chmod +x gradlew
-
-      - name: Imza anahtarini hazirla
-        working-directory: ${{ env.PROJ }}
+      - name: Generate upload keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        shell: bash
+          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > upload-keystore.jks
+          keytool -genkeypair -v \
+            -keystore upload-keystore.jks \
+            -storepass "$STORE_PASS" \
+            -keypass "$KEY_PASS" \
+            -alias zikirsay \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Zikirsay"
 
-            printf 'storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+          base64 -w 0 upload-keystore.jks > upload-keystore-base64.txt
 
-            echo "Imza anahtari hazir."
-          else
-            echo "UYARI: Imza anahtari bulunamadi."
-            echo "Release imzalama proje ayarlarina baglidir."
-          fi
-
-      - name: APK ve AAB derle
-        working-directory: ${{ env.PROJ }}
-        run: |
-          ./gradlew assembleDebug assembleRelease bundleRelease --stacktrace
-
-      - name: Debug APK yukle
+      - name: Upload keystore artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Zikirsay-Debug-APK
-          path: ${{ env.PROJ }}/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      - name: Release APK yukle
-        uses: actions/upload-artifact@v4
-        with:
-          name: Zikirsay-Release-APK
-          path: ${{ env.PROJ }}/app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-
-      - name: Release AAB yukle
-        uses: actions/upload-artifact@v4
-        with:
-          name: Zikirsay-Release-AAB
-          path: ${{ env.PROJ }}/app/build/outputs/bundle/release/*.aab
-          if-no-files-found: error
+          name: zikirsay-upload-key
+          path: upload-keystore-base64.txt
+          retention-days: 1
           
