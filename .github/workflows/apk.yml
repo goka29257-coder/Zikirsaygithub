@@ -1,3 +1,4 @@
+
 name: Zikirsay APK ve AAB
 
 on:
@@ -8,43 +9,72 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    timeout-minutes: 45
 
-      # Projeyi bulur: dosyalar repoda dogrudan, bir alt klasorde ya da tek bir .zip icinde olabilir.
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v5
+
       - name: Proje klasorunu bul
+        shell: bash
         run: |
           find_proj() {
-            for g in $(find "$1" -maxdepth 3 -name gradlew -not -path '*/.git/*' 2>/dev/null); do
+            while IFS= read -r g; do
               d=$(dirname "$g")
-              if [ -f "$d/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$d/app/build.gradle" ]; then echo "$d"; return; fi
-            done
+              if [ -f "$d/gradle/wrapper/gradle-wrapper.jar" ] &&
+                 { [ -f "$d/app/build.gradle" ] || [ -f "$d/app/build.gradle.kts" ]; }; then
+                echo "$d"
+                return 0
+              fi
+            done < <(find "$1" -maxdepth 5 -type f -name gradlew -not -path '*/.git/*')
           }
+
           P=$(find_proj .)
+
           if [ -z "$P" ]; then
-            for z in ./*.zip; do [ -f "$z" ] && unzip -q -o "$z" -d _src; done
-            [ -d _src ] && P=$(find_proj _src)
+            mkdir -p _src
+            for z in ./*.zip; do
+              [ -f "$z" ] && unzip -q -o "$z" -d _src
+            done
+            P=$(find_proj _src)
           fi
+
           if [ -z "$P" ]; then
-            echo "HATA: Proje bulunamadi (gradlew, gradle/wrapper/gradle-wrapper.jar, app/build.gradle). Repo icerigi:"
+            echo "HATA: Android projesi bulunamadi."
             ls -la
             exit 1
           fi
+
           echo "Proje klasoru: $P"
           echo "PROJ=$P" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-java@v4
+      - name: Java 17 kur
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Android SDK lisanslarini kabul et
+        shell: bash
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "HATA: sdkmanager bulunamadi."
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          echo "Android SDK lisanslari kabul edildi."
 
       - name: Gradlew calistirilabilir yap
         working-directory: ${{ env.PROJ }}
         run: chmod +x gradlew
 
-      # Imza bilgileri GitHub Secrets'tan gelir (anahtar dosyasi repoda tutulmaz)
       - name: Imza anahtarini hazirla
         working-directory: ${{ env.PROJ }}
         env:
@@ -52,31 +82,42 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        shell: bash
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > upload-keystore.jks
+
             printf 'storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+
             echo "Imza anahtari hazir."
           else
-            echo "KEYSTORE_BASE64 secret'i yok: release dosyalari imzasiz olur."
+            echo "UYARI: Imza anahtari bulunamadi."
+            echo "Release dosyalari imzasiz olabilir."
           fi
 
-      - name: Derle (debug APK, release APK, release AAB)
+      - name: APK ve AAB derle
         working-directory: ${{ env.PROJ }}
-        run: ./gradlew assembleDebug assembleRelease bundleRelease --stacktrace
+        run: |
+          ./gradlew assembleDebug assembleRelease bundleRelease --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: Debug APK yukle
+        uses: actions/upload-artifact@v4
         with:
-          name: zikirsay-debug-apk-TEST-REKLAM
+          name: zikirsay-debug-apk
           path: ${{ env.PROJ }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - name: Release APK yukle
+        uses: actions/upload-artifact@v4
         with:
           name: zikirsay-release-apk
           path: ${{ env.PROJ }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - name: Release AAB yukle
+        uses: actions/upload-artifact@v4
         with:
           name: zikirsay-release-aab
           path: ${{ env.PROJ }}/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
