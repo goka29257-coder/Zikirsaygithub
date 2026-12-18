@@ -1,1 +1,82 @@
+name: Zikirsay APK ve AAB
 
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Projeyi bulur: dosyalar repoda dogrudan, bir alt klasorde ya da tek bir .zip icinde olabilir.
+      - name: Proje klasorunu bul
+        run: |
+          find_proj() {
+            for g in $(find "$1" -maxdepth 3 -name gradlew -not -path '*/.git/*' 2>/dev/null); do
+              d=$(dirname "$g")
+              if [ -f "$d/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$d/app/build.gradle" ]; then echo "$d"; return; fi
+            done
+          }
+          P=$(find_proj .)
+          if [ -z "$P" ]; then
+            for z in ./*.zip; do [ -f "$z" ] && unzip -q -o "$z" -d _src; done
+            [ -d _src ] && P=$(find_proj _src)
+          fi
+          if [ -z "$P" ]; then
+            echo "HATA: Proje bulunamadi (gradlew, gradle/wrapper/gradle-wrapper.jar, app/build.gradle). Repo icerigi:"
+            ls -la
+            exit 1
+          fi
+          echo "Proje klasoru: $P"
+          echo "PROJ=$P" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Gradlew calistirilabilir yap
+        working-directory: ${{ env.PROJ }}
+        run: chmod +x gradlew
+
+      # Imza bilgileri GitHub Secrets'tan gelir (anahtar dosyasi repoda tutulmaz)
+      - name: Imza anahtarini hazirla
+        working-directory: ${{ env.PROJ }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > upload-keystore.jks
+            printf 'storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+            echo "Imza anahtari hazir."
+          else
+            echo "KEYSTORE_BASE64 secret'i yok: release dosyalari imzasiz olur."
+          fi
+
+      - name: Derle (debug APK, release APK, release AAB)
+        working-directory: ${{ env.PROJ }}
+        run: ./gradlew assembleDebug assembleRelease bundleRelease --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zikirsay-debug-apk-TEST-REKLAM
+          path: ${{ env.PROJ }}/app/build/outputs/apk/debug/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zikirsay-release-apk
+          path: ${{ env.PROJ }}/app/build/outputs/apk/release/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zikirsay-release-aab
+          path: ${{ env.PROJ }}/app/build/outputs/bundle/release/*.aab
