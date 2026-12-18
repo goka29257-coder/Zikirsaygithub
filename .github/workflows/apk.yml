@@ -6,6 +6,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,6 +24,7 @@ jobs:
           find_proj() {
             while IFS= read -r g; do
               d=$(dirname "$g")
+
               if [ -f "$d/gradle/wrapper/gradle-wrapper.jar" ] &&
                  { [ -f "$d/app/build.gradle" ] || [ -f "$d/app/build.gradle.kts" ]; }; then
                 echo "$d"
@@ -33,9 +37,11 @@ jobs:
 
           if [ -z "$P" ]; then
             mkdir -p _src
+
             for z in ./*.zip; do
               [ -f "$z" ] && unzip -q -o "$z" -d _src
             done
+
             P=$(find_proj _src)
           fi
 
@@ -68,8 +74,17 @@ jobs:
             exit 1
           fi
 
-          yes | "$SDKMANAGER" --licenses > /dev/null
-          echo "Android SDK lisanslari kabul edildi."
+          set +e
+          yes 2>/dev/null | "$SDKMANAGER" --licenses
+          SDK_STATUS=${PIPESTATUS[1]}
+          set -e
+
+          if [ "$SDK_STATUS" -ne 0 ]; then
+            echo "HATA: SDK lisanslari kabul edilemedi."
+            exit "$SDK_STATUS"
+          fi
+
+          echo "Android SDK lisanslari tamamlandi."
 
       - name: Gradlew calistirilabilir yap
         working-directory: ${{ env.PROJ }}
@@ -93,7 +108,7 @@ jobs:
             echo "Imza anahtari hazir."
           else
             echo "UYARI: Imza anahtari bulunamadi."
-            echo "Release dosyalari imzasiz olabilir."
+            echo "Release imzalama proje ayarlarina baglidir."
           fi
 
       - name: APK ve AAB derle
@@ -104,20 +119,21 @@ jobs:
       - name: Debug APK yukle
         uses: actions/upload-artifact@v4
         with:
-          name: zikirsay-debug-apk
+          name: Zikirsay-Debug-APK
           path: ${{ env.PROJ }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
       - name: Release APK yukle
         uses: actions/upload-artifact@v4
         with:
-          name: zikirsay-release-apk
+          name: Zikirsay-Release-APK
           path: ${{ env.PROJ }}/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
       - name: Release AAB yukle
         uses: actions/upload-artifact@v4
         with:
-          name: zikirsay-release-aab
+          name: Zikirsay-Release-AAB
           path: ${{ env.PROJ }}/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
+          
